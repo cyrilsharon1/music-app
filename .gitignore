@@ -1,0 +1,6 @@
+# Ignore installed packages that can be restored from package-lock.json.
+node_modules/
+# Keep local environment secrets out of commits.
+.env
+# Keep locally uploaded music files out of source control.
+uploads/

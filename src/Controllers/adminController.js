@@ -1,0 +1,159 @@
+// Import filesystem helpers for removing music files during deletion.
+import fs from 'fs';
+// Import path helpers for safe upload directory file paths.
+import path from 'path';
+// Import account model for administrative account management.
+import User from '../models/userModel.js';
+// Import music model for song management and service totals.
+import Music from '../models/musicModel.js';
+
+// Resolve the project's upload directory for file cleanup.
+const uploadDirectory = path.resolve('uploads');
+
+// Return total account, song, and stream counts for the admin dashboard.
+export const getStats = async (req, res, next) => {
+    // Catch database count and aggregation errors.
+    try {
+        // Run independent count queries together for faster results.
+        const [musicCount, userCount, musicianCount, streamTotals] = await Promise.all([Music.countDocuments(), User.countDocuments({ role: 'user' }), User.countDocuments({ role: 'musician' }), Music.aggregate([{ $group: { _id: null, total: { $sum: '$streams' } } }])]);
+        // Return the requested service totals.
+        return res.status(200).json({ musicCount, userCount, musicianCount, totalStreams: streamTotals[0]?.total || 0 });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Return all accounts without their password hashes.
+export const getAllUsers = async (req, res, next) => {
+    // Catch database errors.
+    try {
+        // Select only public and administrative account fields.
+        const users = await User.find().select('name email role status createdAt').sort({ createdAt: -1 });
+        // Return the account list.
+        return res.status(200).json({ users });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Return every song, including songs suspended from public catalogs.
+export const getAllSongs = async (req, res, next) => {
+    // Catch database query and artist population errors.
+    try {
+        // Load all song statuses and include the artist's public profile fields.
+        const songs = await Music.find().populate('artist', 'name email').sort({ createdAt: -1 });
+        // Return the complete catalog and its number of songs.
+        return res.status(200).json({ count: songs.length, songs });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Change an account role or suspend and restore an account.
+export const editUser = async (req, res, next) => {
+    // Catch validation and database errors.
+    try {
+        // Prepare an allowlisted update object.
+        const updates = {};
+        // Validate role changes before including them in the update.
+        if (req.body.role !== undefined) {
+            // Permit only the three supported account roles.
+            if (!['user', 'musician', 'admin'].includes(req.body.role)) return res.status(400).json({ message: 'Invalid role.' });
+            // Apply the validated role change.
+            updates.role = req.body.role;
+        }
+        // Validate account status changes before including them.
+        if (req.body.status !== undefined) {
+            // Permit only active or suspended account states.
+            if (!['active', 'suspended'].includes(req.body.status)) return res.status(400).json({ message: 'Invalid status.' });
+            // Apply the validated status change.
+            updates.status = req.body.status;
+        }
+        // Update the selected account and return its safe fields.
+        const user = await User.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true }).select('name email role status');
+        // Return not found when the account identifier does not exist.
+        if (!user) return res.status(404).json({ message: 'Account not found.' });
+        // Return the updated account summary.
+        return res.status(200).json({ message: 'Account updated.', user });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Delete a user or musician and every song in their catalog.
+export const deleteUser = async (req, res, next) => {
+    // Catch database and filesystem errors.
+    try {
+        // Prevent an administrator from deleting their own active account.
+        if (req.params.id === req.user.id) return res.status(400).json({ message: 'Admins cannot delete their own account.' });
+        // Delete the selected account.
+        const user = await User.findByIdAndDelete(req.params.id);
+        // Report when the account does not exist.
+        if (!user) return res.status(404).json({ message: 'Account not found.' });
+        // Find and remove all songs belonging to that account.
+        const songs = await Music.find({ artist: user.id });
+        // Remove each uploaded audio file if it still exists.
+        for (const song of songs) {
+            // Build a path from only the stored filename.
+            const filePath = path.join(uploadDirectory, path.basename(song.audioUrl));
+            // Delete the local audio file when present.
+            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        }
+        // Remove the account's catalog records from MongoDB.
+        await Music.deleteMany({ artist: user.id });
+        // Confirm the account and its catalog have been deleted.
+        return res.status(200).json({ message: 'Account and catalog deleted.' });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Suspend or restore a song without deleting its catalog record.
+export const editSongStatus = async (req, res, next) => {
+    // Catch validation and database errors.
+    try {
+        // Require an explicit supported song status.
+        if (!['active', 'suspended'].includes(req.body.status)) return res.status(400).json({ message: 'Status must be active or suspended.' });
+        // Save the validated status and return the changed song.
+        const song = await Music.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true, runValidators: true });
+        // Report when the requested song does not exist.
+        if (!song) return res.status(404).json({ message: 'Song not found.' });
+        // Return the updated song status.
+        return res.status(200).json({ message: 'Song status updated.', song });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Permanently remove a song and its uploaded audio file.
+export const deleteSong = async (req, res, next) => {
+    // Catch database and filesystem errors.
+    try {
+        // Delete the song record from MongoDB.
+        const song = await Music.findByIdAndDelete(req.params.id);
+        // Report when the song does not exist.
+        if (!song) return res.status(404).json({ message: 'Song not found.' });
+        // Build the uploaded file path using only its stored filename.
+        const filePath = path.join(uploadDirectory, path.basename(song.audioUrl));
+        // Delete the local audio file when it is present.
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        // Confirm the song and its file are removed.
+        return res.status(200).json({ message: 'Song deleted.' });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
