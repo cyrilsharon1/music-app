@@ -1,0 +1,9 @@
+import type { Song } from '../../features/music/musicTypes';
+import { EmptyState } from '../common/EmptyState';
+
+const covers = ['cover-amber', 'cover-blue', 'cover-lime', 'cover-pink', 'cover-lilac', 'cover-orange'];
+const artistOf = (song: Song) => typeof song.artist === 'string' ? 'Independent artist' : song.artist?.name || 'Independent artist';
+
+export function SongTable({ songs, onPlay, onDownload, activeSongId, admin = false, onStatus, onDelete }: { songs: Song[]; onPlay: (song: Song) => void; onDownload: (song: Song) => void; activeSongId?: string; admin?: boolean; onStatus?: (song: Song) => void; onDelete?: (song: Song) => void }) {
+  return <div className="table-wrap"><table><thead><tr><th>TRACK</th><th>ARTIST</th><th>PLAYS</th>{admin && <th>STATUS</th>}<th /></tr></thead><tbody>{songs.map((song, index) => <tr key={song._id}><td><div className="table-title">{admin ? <span className={`table-play ${covers[index % covers.length]}`}>♫</span> : <button className={`table-play ${covers[index % covers.length]}`} onClick={() => onPlay(song)} aria-label={`Play ${song.title}`}>{activeSongId === song._id ? 'Ⅱ' : '▶'}</button>}<span>{song.title}<small>{song.album || song.genre || 'Single'}</small></span></div></td><td className="subtle">{artistOf(song)}</td><td className="subtle">{song.streams.toLocaleString()}</td>{admin && <td><button className={song.status === 'suspended' ? 'status-badge suspended' : 'status-badge'} onClick={() => onStatus?.(song)}>{song.status}</button></td>}<td className="table-actions">{!admin && <button className="icon-action" onClick={() => onDownload(song)} aria-label={`Download ${song.title}`}>↓</button>}{admin && <button className="icon-action danger-text" onClick={() => onDelete?.(song)} aria-label={`Delete ${song.title}`}>×</button>}</td></tr>)}</tbody></table>{songs.length === 0 && <EmptyState title="No tracks to show" detail="Tracks appear here after they are uploaded." />}</div>;
+}

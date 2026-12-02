@@ -1,0 +1,46 @@
+import { useEffect, useRef, useState } from 'react';
+import { mediaUrl } from '../../services/apiClient';
+import type { Song } from '../../features/music/musicTypes';
+
+const artistOf = (song: Song) => typeof song.artist === 'string' ? 'Independent artist' : song.artist?.name || 'Independent artist';
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+export function PlayerBar({ song, onPrevious, onNext, onClose }: { song: Song; onPrevious: () => void; onNext: () => void; onClose: () => void }) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.8);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    void audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+  }, [song._id]);
+
+  const togglePlayback = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().then(() => setPlaying(true));
+    else { audio.pause(); setPlaying(false); }
+  };
+
+  const seek = (value: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = value;
+    setCurrentTime(value);
+  };
+
+  const changeVolume = (value: number) => {
+    setVolume(value);
+    if (audioRef.current) audioRef.current.volume = value;
+  };
+
+  return <footer className="player-bar">
+    <audio ref={audioRef} key={song._id} src={mediaUrl(song.audioUrl)} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onLoadedMetadata={(event) => { setDuration(event.currentTarget.duration || 0); event.currentTarget.volume = volume; }} onEnded={onNext} />
+    <div className="player-song"><div className="player-art">♫</div><div className="player-song-copy"><strong>{song.title}</strong><span>{artistOf(song)}</span></div><button className="player-like" aria-label="Add to liked songs">＋</button></div>
+    <div className="player-center"><div className="transport-controls"><button className="transport-secondary" onClick={onPrevious} aria-label="Previous track">|◀</button><button className="transport-play" onClick={togglePlayback} aria-label={playing ? 'Pause' : 'Play'}>{playing ? 'Ⅱ' : '▶'}</button><button className="transport-secondary" onClick={onNext} aria-label="Next track">▶|</button></div><div className="timeline"><span>{clock(currentTime)}</span><input aria-label="Track position" type="range" min="0" max={duration || 1} value={Math.min(currentTime, duration || 1)} onChange={(event) => seek(Number(event.target.value))} /><span>{clock(duration)}</span></div></div>
+    <div className="player-tools"><span className="soundwave">▥</span><span className="volume-icon">◖</span><input aria-label="Volume" className="volume-slider" type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => changeVolume(Number(event.target.value))} /><button className="player-close" onClick={onClose} aria-label="Close player">×</button></div>
+  </footer>;
+}
