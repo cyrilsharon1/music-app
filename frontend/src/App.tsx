@@ -48,6 +48,8 @@ function App() {
   const [artistSongs, setArtistSongs] = useState<Song[]>([]);
   const [artistAlbums, setArtistAlbums] = useState<Album[]>([]);
   const [artistStats, setArtistStats] = useState({ songCount: 0, albumCount: 0, totalStreams: 0 });
+  const [artistLoading, setArtistLoading] = useState(false);
+  const [artistError, setArtistError] = useState('');
   const [adminAlbums, setAdminAlbums] = useState<Album[]>([]);
   const [artistProfile, setArtistProfile] = useState<{ artistBio?: string; artistImageUrl?: string; artistBannerUrl?: string }>({});
   const [queue, setQueue] = useState<Song[]>([]);
@@ -302,15 +304,24 @@ function App() {
   };
 
   const openArtist = async (artist: Artist) => {
+    setSelectedArtist(artist);
+    setArtistSongs([]);
+    setArtistAlbums([]);
+    setArtistStats({ songCount: 0, albumCount: 0, totalStreams: 0 });
+    setArtistError('');
+    setArtistLoading(true);
+    setView("artist");
     try {
       const result = await api.artist(artist._id);
       setSelectedArtist(result.artist);
       setArtistSongs(result.songs);
       setArtistAlbums(result.albums);
       setArtistStats(result.stats);
-      setView("artist");
     } catch (error) {
+      setArtistError(error instanceof Error ? error.message : "Could not open artist catalog.");
       notify(error instanceof Error ? error.message : "Could not open artist catalog.");
+    } finally {
+      setArtistLoading(false);
     }
   };
 
@@ -863,7 +874,7 @@ function App() {
         )}
         {view === "artists" && <ArtistsPage search={search} followingIds={followedArtists.map((artist) => artist._id)} onOpenArtist={openArtist} onFollow={toggleArtistFollow} />}
         {view === "following" && <ArtistsPage search="" followingIds={followedArtists.map((artist) => artist._id)} followedOnly followedArtists={followedArtists} onOpenArtist={openArtist} onFollow={toggleArtistFollow} />}
-        {view === "artist" && selectedArtist && <ArtistCatalogPage artist={selectedArtist} songs={artistSongs} albums={artistAlbums} stats={artistStats} following={followedArtists.some((artist) => artist._id === selectedArtist._id)} onBack={() => setView("artists")} onFollow={() => void toggleArtistFollow(selectedArtist)} onPlay={playSong} onDownload={downloadSong} />}
+        {view === "artist" && selectedArtist && <ArtistCatalogPage artist={selectedArtist} songs={artistSongs} albums={artistAlbums} stats={artistStats} following={followedArtists.some((artist) => artist._id === selectedArtist._id)} loading={artistLoading} error={artistError} onBack={() => setView("artists")} onFollow={() => void toggleArtistFollow(selectedArtist)} onPlay={playSong} onDownload={downloadSong} />}
         {view === "streams" && (
           <StreamsPage
             songs={visibleSongs}

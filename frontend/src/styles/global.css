@@ -497,6 +497,11 @@ select:focus-visible {
   color: #c7cbc1;
   font-size: 9px;
 }
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .view-all span {
   font-size: 14px;
   margin-left: 7px;

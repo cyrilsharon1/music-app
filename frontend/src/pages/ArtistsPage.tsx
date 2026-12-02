@@ -4,19 +4,23 @@ import { PageIntro } from '../components/common/PageIntro';
 import type { Artist } from '../features/music/musicTypes';
 import { api, mediaUrl } from '../services/apiClient';
 
-export function ArtistsPage({ search, followingIds, onOpenArtist, onFollow, followedOnly = false, followedArtists = [] }: { search: string; followingIds: string[]; onOpenArtist: (artist: Artist) => void; onFollow: (artist: Artist) => void; followedOnly?: boolean; followedArtists?: Artist[] }) {
+const EMPTY_ARTISTS: Artist[] = [];
+
+export function ArtistsPage({ search, followingIds, onOpenArtist, onFollow, followedOnly = false, followedArtists = EMPTY_ARTISTS }: { search: string; followingIds: string[]; onOpenArtist: (artist: Artist) => void; onFollow: (artist: Artist) => void; followedOnly?: boolean; followedArtists?: Artist[] }) {
   const [artists, setArtists] = useState<Artist[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   useEffect(() => {
-    if (followedOnly) { setArtists(followedArtists); setLoading(false); return; }
+    if (followedOnly) { setArtists(followedArtists); setError(''); setLoading(false); return; }
     let active = true;
     setLoading(true);
-    const timer = window.setTimeout(() => void api.artists(search.trim()).then((result) => { if (active) setArtists(result.artists); }).catch(() => { if (active) setArtists([]); }).finally(() => { if (active) setLoading(false); }), 180);
+    setError('');
+    const timer = window.setTimeout(() => void api.artists(search.trim()).then((result) => { if (active) setArtists(result.artists); }).catch((requestError) => { if (active) { setArtists([]); setError(requestError instanceof Error ? requestError.message : 'Check the API connection and try again.'); } }).finally(() => { if (active) setLoading(false); }), 180);
     return () => { active = false; window.clearTimeout(timer); };
   }, [search, followedOnly, followedArtists]);
   return <section className="page-section artists-page">
     <PageIntro eyebrow={followedOnly ? 'YOUR LIBRARY' : 'ARTIST RADIO'} title={followedOnly ? 'Artists you follow' : search.trim() ? `Artists matching “${search.trim()}”` : 'Meet the artists'} description={followedOnly ? 'Keep up with the artists you follow and explore their latest catalog.' : 'Explore musician profiles, follow their latest releases, and open the full catalog.'} />
-    {loading ? <p className="artist-loading">Finding artists…</p> : artists.length ? <div className="artist-grid">{artists.map((artist) => <article className="artist-card" key={artist._id}>
+    {loading ? <p className="artist-loading">Finding artists…</p> : error ? <EmptyState title="Artist directory could not load" detail={`${error} Check that the backend is running and VITE_API_URL points to it.`} /> : artists.length ? <div className="artist-grid">{artists.map((artist) => <article className="artist-card" key={artist._id}>
       <button className="artist-card-main" onClick={() => onOpenArtist(artist)}>
         {artist.artistImageUrl ? <img className="artist-card-image" src={mediaUrl(artist.artistImageUrl)} alt="" /> : <div className="artist-card-image artist-card-placeholder">{artist.name.slice(0, 1).toUpperCase()}</div>}
         <span className="artist-card-text"><strong>{artist.name}</strong><small>Artist · {artist.songCount || 0} songs · {(artist.totalStreams || 0).toLocaleString()} plays</small></span>
