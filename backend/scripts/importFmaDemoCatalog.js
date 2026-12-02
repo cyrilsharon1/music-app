@@ -27,6 +27,8 @@ const desiredCatalogSize = 100;
 const demoArtistEmail = 'demo-artist@santan.test';
 // Store the public CC0 1.0 legal text URL for every imported track.
 const cc0LicenseUrl = 'https://creativecommons.org/publicdomain/zero/1.0/';
+// Assign a broad genre based on the curated release category used by the importer.
+const genreForAlbum = (albumTitle) => albumTitle === 'Background Music' ? 'Instrumental' : 'Lo-fi';
 // Delay requests slightly so the FMA host receives a modest request rate.
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 // Convert the backslash escapes used in the FMA HTML attribute back to JSON.
@@ -162,7 +164,7 @@ const importDemoCatalog = async () => {
                     // Upload the FMA audio to Cloudinary rather than hotlinking FMA playback.
                     uploaded = await uploadFmaAudio(track, temporaryDirectory);
                     // Save audio, cover, creator, license, and source information together.
-                    const song = await Music.create({ title: track.title, artist: demoArtist._id, creatorName: track.artistName, album: track.albumTitle, albumId: album._id, genre: '', audioUrl: uploaded.url, audioPublicId: uploaded.publicId, originalName: track.fileName || `${track.title}.mp3`, coverUrl: track.coverUrl, license: 'CC0 1.0', licenseUrl: cc0LicenseUrl, sourceUrl: track.url, attribution: `${track.title} by ${track.artistName}. Source: Free Music Archive (${track.url}). License: CC0 1.0 Universal (${cc0LicenseUrl}).` });
+                    const song = await Music.create({ title: track.title, artist: demoArtist._id, creatorName: track.artistName, album: track.albumTitle, albumId: album._id, genre: genreForAlbum(track.albumTitle), audioUrl: uploaded.url, audioPublicId: uploaded.publicId, originalName: track.fileName || `${track.title}.mp3`, coverUrl: track.coverUrl, license: 'CC0 1.0', licenseUrl: cc0LicenseUrl, sourceUrl: track.url, attribution: `${track.title} by ${track.artistName}. Source: Free Music Archive (${track.url}). License: CC0 1.0 Universal (${cc0LicenseUrl}).` });
                     // Add the new song to its Demo Artist release without overwriting parallel updates.
                     await Album.updateOne({ _id: album._id }, { $addToSet: { songs: song._id } });
                     // Remove the local temporary audio after the Cloudinary document is verified.

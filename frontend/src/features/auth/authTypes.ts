@@ -7,6 +7,7 @@ export interface Account {
   email: string;
   role: Role;
   status?: 'active' | 'suspended';
+  createdAt?: string;
 }
 
 export interface Session {

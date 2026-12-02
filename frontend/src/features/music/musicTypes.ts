@@ -51,7 +51,19 @@ export interface Playlist {
   _id: string;
   name: string;
   description: string;
+  curatorName?: string;
+  coverUrl?: string;
   songs: Song[];
+  isFeatured?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
+
+// Describe one recorded play in a listener's private history.
+export interface ListeningEvent { _id: string; song: Song; playedAt: string }
+
+// Describe a moderation report visible to administrators.
+export interface ModerationReport { _id: string; targetType: 'song' | 'album' | 'artist' | 'account'; targetId: string; targetLabel: string; reportedBy?: { name: string; email: string }; reason: string; details: string; status: 'open' | 'reviewed' | 'resolved' | 'dismissed'; createdAt: string }
+
+// Describe a tracked administrator action.
+export interface AdminAuditEvent { _id: string; actor?: { name: string; email: string }; action: string; targetType: string; targetId: string; targetLabel: string; fromValue: string; toValue: string; createdAt: string }

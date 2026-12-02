@@ -3,13 +3,13 @@ import express from 'express';
 // Import authentication and role middleware.
 import { authenticateToken, authorizeRoles } from '../middleware/authMiddleware.js';
 // Import account profile and public music handlers.
-import { getProfile, updateProfile, getSongs, getSongById, streamSong, getStreamTotals, getLikedSongs, toggleLikedSong } from '../Controllers/userController.js';
+import { getProfile, updateProfile, getSongs, getSongById, streamSong, getStreamTotals, getListeningHistory, submitModerationReport, getLikedSongs, toggleLikedSong } from '../Controllers/userController.js';
 // Import the protected download handler.
 import { downloadSong } from '../Controllers/musicController.js';
 // Import public album catalog handlers.
 import { getPublicAlbums, getPublicAlbum } from '../Controllers/albumController.js';
 // Import personal playlist handlers.
-import { getMyPlaylists, createPlaylist, updatePlaylist, deletePlaylist, addSongToPlaylist, removeSongFromPlaylist } from '../Controllers/playlistController.js';
+import { getFeaturedPlaylists, getMyPlaylists, createPlaylist, updatePlaylist, deletePlaylist, addSongToPlaylist, removeSongFromPlaylist } from '../Controllers/playlistController.js';
 // Import public artist discovery and authenticated follow/profile handlers.
 import { searchArtists, getArtistCatalog, getFollowedArtists, toggleArtistFollow, getMyArtistProfile, updateMyArtistProfile } from '../Controllers/artistController.js';
 // Import image upload handling for musician profile photos and banners.
@@ -43,6 +43,8 @@ router.get('/albums', getPublicAlbums);
 router.get('/albums/:id', getPublicAlbum);
 // List playlists owned by the signed-in listener or musician.
 router.get('/playlists', authenticateToken, authorizeRoles('user', 'musician'), getMyPlaylists);
+// List editorial playlists that all visitors can discover.
+router.get('/featured-playlists', getFeaturedPlaylists);
 // Create a playlist owned by the signed-in listener or musician.
 router.post('/playlists', authenticateToken, authorizeRoles('user', 'musician'), createPlaylist);
 // Rename or edit the description of one of the user's playlists.
@@ -55,6 +57,10 @@ router.post('/playlists/:id/songs', authenticateToken, authorizeRoles('user', 'm
 router.delete('/playlists/:id/songs/:songId', authenticateToken, authorizeRoles('user', 'musician'), removeSongFromPlaylist);
 // Return stream totals before the parameterized song route.
 router.get('/songs/streams', authenticateToken, authorizeRoles('user', 'musician'), getStreamTotals);
+// Return only the authenticated listener's recent song plays.
+router.get('/listening-history', authenticateToken, authorizeRoles('user', 'musician'), getListeningHistory);
+// Submit a catalog or account item for administrator review.
+router.post('/reports', authenticateToken, authorizeRoles('user', 'musician'), submitModerationReport);
 // Browse the active music catalog without requiring login.
 router.get('/songs', getSongs);
 // Return an individual active song and its artist.

@@ -3,7 +3,7 @@ import express from 'express';
 // Import authentication and administrator role checks.
 import { authenticateToken, authorizeRoles } from '../middleware/authMiddleware.js';
 // Import account, song, and service statistics handlers.
-import { getStats, getAllUsers, getAllSongs, getAllAlbums, editAlbumStatus, editUser, deleteUser, editSongStatus, deleteSong } from '../Controllers/adminController.js';
+import { getStats, getAllUsers, getAllSongs, getAllAlbums, getAdminActivity, updateReportStatus, editAlbumStatus, editUser, deleteUser, editSongStatus, deleteSong } from '../Controllers/adminController.js';
 
 // Create a router for administrator-only management endpoints.
 const router = express.Router();
@@ -17,6 +17,10 @@ router.get('/users', getAllUsers);
 router.get('/songs', getAllSongs);
 // List all albums and release statuses for administrators.
 router.get('/albums', getAllAlbums);
+// Return reports and the administrator audit trail.
+router.get('/activity', getAdminActivity);
+// Update the review state for one moderation report.
+router.patch('/reports/:id', updateReportStatus);
 // Suspend or restore an album in the public catalog.
 router.patch('/albums/:id', editAlbumStatus);
 // Change a user's role or account status.

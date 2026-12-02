@@ -10,13 +10,17 @@ import { PlaylistsPage } from "./pages/PlaylistsPage";
 import { LikedSongsPage } from "./pages/LikedSongsPage";
 import { ArtistsPage } from "./pages/ArtistsPage";
 import { ArtistCatalogPage } from "./pages/ArtistCatalogPage";
+import { AlbumDetailPage } from "./pages/AlbumDetailPage";
+import { FeaturedPlaylistPage } from "./pages/FeaturedPlaylistPage";
 import { AdminAlbumsPage } from "./pages/AdminAlbumsPage";
+import { AdminActivityPage } from "./pages/AdminActivityPage";
+import { ListeningHistoryPage } from "./pages/ListeningHistoryPage";
 import { Sidebar, type View } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
 import { PlayerBar, type RepeatMode } from "./components/music/PlayerBar";
 import { api, mediaUrl } from "./services/apiClient";
 import type { Account, Role, Session } from "./features/auth/authTypes";
-import type { Album, Artist, Playlist, Song } from "./features/music/musicTypes";
+import type { AdminAuditEvent, Album, Artist, ListeningEvent, ModerationReport, Playlist, Song } from "./features/music/musicTypes";
 
 interface AdminStats {
   musicCount: number;
@@ -37,14 +41,27 @@ const readSession = (): Session | null => {
 
 const idOf = (account: Account) => account.id || account._id || "";
 
+// Load the signed-in account's saved queue before the player renders.
+const readSavedQueue = (current: Session | null): Song[] => {
+  if (!current) return [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(`santan-queue:${idOf(current.user)}`) || "[]");
+    return Array.isArray(saved) ? saved as Song[] : [];
+  } catch { return []; }
+};
+
 function App() {
   const [session, setSession] = useState<Session | null>(readSession);
   const [songs, setSongs] = useState<Song[]>([]);
   const [albums, setAlbums] = useState<Album[]>([]);
+  const [featuredPlaylists, setFeaturedPlaylists] = useState<Playlist[]>([]);
+  const [selectedFeaturedPlaylist, setSelectedFeaturedPlaylist] = useState<Playlist | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [likedSongs, setLikedSongs] = useState<Song[]>([]);
   const [followedArtists, setFollowedArtists] = useState<Artist[]>([]);
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
+  const [albumBackView, setAlbumBackView] = useState<View>("discover");
   const [artistSongs, setArtistSongs] = useState<Song[]>([]);
   const [artistAlbums, setArtistAlbums] = useState<Album[]>([]);
   const [artistStats, setArtistStats] = useState({ songCount: 0, albumCount: 0, totalStreams: 0 });
@@ -52,7 +69,10 @@ function App() {
   const [artistError, setArtistError] = useState('');
   const [adminAlbums, setAdminAlbums] = useState<Album[]>([]);
   const [artistProfile, setArtistProfile] = useState<{ artistBio?: string; artistImageUrl?: string; artistBannerUrl?: string }>({});
-  const [queue, setQueue] = useState<Song[]>([]);
+  const [queue, setQueue] = useState<Song[]>(() => readSavedQueue(readSession()));
+  const [listeningHistory, setListeningHistory] = useState<ListeningEvent[]>([]);
+  const [moderationReports, setModerationReports] = useState<ModerationReport[]>([]);
+  const [adminAudit, setAdminAudit] = useState<AdminAuditEvent[]>([]);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
   const [users, setUsers] = useState<Account[]>([]);
@@ -63,6 +83,7 @@ function App() {
     totalStreams: 0,
   });
   const [view, setView] = useState<View>("discover");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [search, setSearch] = useState("");
@@ -80,12 +101,14 @@ function App() {
 
   const loadCatalog = async () => {
     try {
-      const [catalog, releases] = await Promise.all([
+      const [catalog, releases, featured] = await Promise.all([
         api.songs(),
         api.albums(),
+        api.featuredPlaylists(),
       ]);
       setSongs(catalog.songs);
       setAlbums(releases.albums);
+      setFeaturedPlaylists(featured.playlists);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load music.");
     }
@@ -123,9 +146,11 @@ function App() {
         setSongs((await api.streams(current.token)).songs);
       if (current.user.role === "musician" && currentView === "streams")
         setSongs((await api.streams(current.token)).songs);
+      if ((current.user.role === "user" || current.user.role === "musician") && currentView === "history")
+        setListeningHistory((await api.listeningHistory(current.token)).history);
       if (
         current.user.role === "admin" &&
-        (currentView === "admin-songs" || currentView === "admin-users" || currentView === "admin-albums")
+        (currentView === "admin-songs" || currentView === "admin-users" || currentView === "admin-albums" || currentView === "admin-activity")
       ) {
         const [catalog, accounts, summary] = await Promise.all([
           api.adminSongs(current.token),
@@ -136,6 +161,11 @@ function App() {
         setUsers(accounts.users);
         setStats(summary);
         if (currentView === "admin-albums") setAdminAlbums((await api.adminAlbums(current.token)).albums);
+        if (currentView === "admin-activity") {
+          const activity = await api.adminActivity(current.token);
+          setModerationReports(activity.reports);
+          setAdminAudit(activity.audit);
+        }
       }
     } catch (error) {
       notify(
@@ -151,6 +181,11 @@ function App() {
     if (session && view !== "discover" && view !== "profile")
       void loadRoleData(session, view);
   }, [session, view]);
+  useEffect(() => {
+    if (!session) return;
+    try { localStorage.setItem(`santan-queue:${idOf(session.user)}`, JSON.stringify(queue)); }
+    catch { notify("Could not save your queue on this device."); }
+  }, [queue, session]);
   useEffect(() => {
     if (!session || !["user", "musician"].includes(session.user.role)) {
       setLikedSongs([]);
@@ -303,6 +338,29 @@ function App() {
     }
   };
 
+  const submitReport = async (targetType: 'song' | 'album' | 'artist' | 'account', targetId: string, label: string) => {
+    if (!session) { openAuth("login"); notify("Sign in to report content."); return; }
+    if (role === "admin") { notify("Admin accounts cannot submit moderation reports."); return; }
+    const reason = window.prompt(`Why are you reporting ${label}?`);
+    if (!reason?.trim()) return;
+    const details = window.prompt("Add any helpful details (optional).") || "";
+    try {
+      await api.reportItem(session.token, { targetType, targetId, reason: reason.trim(), details: details.trim() });
+      notify("Report sent to the moderation team.");
+    } catch (error) { notify(error instanceof Error ? error.message : "Could not send your report."); }
+  };
+
+  const updateModerationReport = async (report: ModerationReport, status: ModerationReport['status']) => {
+    if (!token) return;
+    try {
+      const result = await api.updateReportStatus(token, report._id, status);
+      setModerationReports((items) => items.map((item) => item._id === report._id ? { ...item, status: result.report.status } : item));
+      const activity = await api.adminActivity(token);
+      setAdminAudit(activity.audit);
+      notify("Report status updated.");
+    } catch (error) { notify(error instanceof Error ? error.message : "Could not update report."); }
+  };
+
   const openArtist = async (artist: Artist) => {
     setSelectedArtist(artist);
     setArtistSongs([]);
@@ -323,6 +381,17 @@ function App() {
     } finally {
       setArtistLoading(false);
     }
+  };
+
+  const openAlbum = (album: Album) => {
+    setAlbumBackView(view === "album" ? albumBackView : view);
+    setSelectedAlbum(album);
+    setView("album");
+  };
+
+  const openFeaturedPlaylist = (playlist: Playlist) => {
+    setSelectedFeaturedPlaylist(playlist);
+    setView("featured-playlist");
   };
 
   const toggleArtistFollow = async (artist: Artist) => {
@@ -356,6 +425,16 @@ function App() {
         return true;
       }),
     );
+  };
+
+  const moveQueuedSong = (index: number, direction: -1 | 1) => {
+    setQueue((current) => {
+      const destination = index + direction;
+      if (index < 0 || destination < 0 || index >= current.length || destination >= current.length) return current;
+      const reordered = [...current];
+      [reordered[index], reordered[destination]] = [reordered[destination], reordered[index]];
+      return reordered;
+    });
   };
 
   const handleTrackEnded = () => {
@@ -436,6 +515,7 @@ function App() {
         };
         localStorage.setItem("santan-session", JSON.stringify(nextSession));
         setSession(nextSession);
+        setQueue(readSavedQueue(nextSession));
         setAuthOpen(false);
         setView("discover");
         notify(`Welcome back, ${result.user.name}.`);
@@ -818,14 +898,18 @@ function App() {
     discover: "Home",
     artists: "Artists",
     artist: selectedArtist?.name || "Artist",
+    album: selectedAlbum?.title || "Album",
+    "featured-playlist": selectedFeaturedPlaylist?.name || "Santan Playlist",
     following: "Following",
-    streams: "Your listening",
+    streams: "Stream totals",
+    history: "Recently played",
     playlists: "Your playlists",
     likes: "Liked songs",
     studio: "Your studio",
     "admin-songs": "Music library",
     "admin-users": "People",
     "admin-albums": "Albums",
+    "admin-activity": "Reports & activity",
     profile: "Your profile",
   };
   const openAuth = (mode: "login" | "register") => {
@@ -838,11 +922,20 @@ function App() {
       <Sidebar
         role={role}
         view={view}
-        onSearch={() =>
-          document.querySelector<HTMLInputElement>(".global-search")?.focus()
-        }
+        mobileMenuOpen={mobileMenuOpen}
+        onSearch={() => {
+          setView("discover");
+          setMobileMenuOpen(false);
+          void loadCatalog();
+          requestAnimationFrame(() => {
+            const searchInput = document.querySelector<HTMLInputElement>(".global-search");
+            searchInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+            searchInput?.focus({ preventScroll: true });
+          });
+        }}
         onNavigate={(nextView) => {
           setView(nextView);
+          setMobileMenuOpen(false);
           if (nextView === "discover") void loadCatalog();
         }}
       />
@@ -854,27 +947,41 @@ function App() {
           onSearch={setSearch}
           onLogin={() => openAuth("login")}
           onRegister={() => openAuth("register")}
-          onProfile={() => setView("profile")}
+          onProfile={() => {
+            if (window.matchMedia("(max-width: 900px)").matches) {
+              setMobileMenuOpen((open) => !open);
+            } else {
+              setView("profile");
+            }
+          }}
         />
         {view === "discover" && (
           <DiscoverPage
             songs={visibleSongs}
             albums={albums}
+            featuredPlaylists={featuredPlaylists}
             genres={genres}
             genre={genre}
             setGenre={setGenre}
             activeSongId={activeSong?._id}
+            queue={queue}
             likedSongIds={likedSongs.map((song) => song._id)}
             onPlay={playSong}
             onDownload={downloadSong}
             onQueue={addToQueue}
             onLike={toggleLike}
+            onReport={(song) => void submitReport('song', song._id, `“${song.title}”`)}
+            onResumeQueue={() => { if (queue[0]) void playSong(queue[0], queue); }}
+            onOpenAlbum={openAlbum}
+            onOpenFeaturedPlaylist={openFeaturedPlaylist}
             admin={role === "admin"}
           />
         )}
         {view === "artists" && <ArtistsPage search={search} followingIds={followedArtists.map((artist) => artist._id)} onOpenArtist={openArtist} onFollow={toggleArtistFollow} />}
         {view === "following" && <ArtistsPage search="" followingIds={followedArtists.map((artist) => artist._id)} followedOnly followedArtists={followedArtists} onOpenArtist={openArtist} onFollow={toggleArtistFollow} />}
-        {view === "artist" && selectedArtist && <ArtistCatalogPage artist={selectedArtist} songs={artistSongs} albums={artistAlbums} stats={artistStats} following={followedArtists.some((artist) => artist._id === selectedArtist._id)} loading={artistLoading} error={artistError} onBack={() => setView("artists")} onFollow={() => void toggleArtistFollow(selectedArtist)} onPlay={playSong} onDownload={downloadSong} />}
+        {view === "artist" && selectedArtist && <ArtistCatalogPage artist={selectedArtist} songs={artistSongs} albums={artistAlbums} stats={artistStats} following={followedArtists.some((artist) => artist._id === selectedArtist._id)} loading={artistLoading} error={artistError} onBack={() => setView("artists")} onFollow={() => void toggleArtistFollow(selectedArtist)} onReport={(song) => void submitReport('song', song._id, `“${song.title}”`)} onReportArtist={(artist) => void submitReport('artist', artist._id, artist.name)} onPlay={playSong} onDownload={downloadSong} onOpenAlbum={openAlbum} />}
+        {view === "album" && selectedAlbum && <AlbumDetailPage album={selectedAlbum} onBack={() => setView(albumBackView)} onPlay={playSong} onDownload={downloadSong} onReport={(song) => void submitReport('song', song._id, `“${song.title}”`)} onReportAlbum={(album) => void submitReport('album', album._id, album.title)} />}
+        {view === "featured-playlist" && selectedFeaturedPlaylist && <FeaturedPlaylistPage playlist={selectedFeaturedPlaylist} onBack={() => setView("discover")} onPlay={playSong} onDownload={downloadSong} />}
         {view === "streams" && (
           <StreamsPage
             songs={visibleSongs}
@@ -883,6 +990,7 @@ function App() {
             activeSongId={activeSong?._id}
           />
         )}
+        {view === "history" && session && <ListeningHistoryPage history={listeningHistory} onPlay={playSong} />}
         {view === "playlists" && session && (
           <PlaylistsPage
             playlists={playlists}
@@ -962,6 +1070,7 @@ function App() {
           />
         )}
         {view === "admin-albums" && <AdminAlbumsPage albums={adminAlbums} onStatus={updateAdminAlbumStatus} />}
+        {view === "admin-activity" && <AdminActivityPage reports={moderationReports} audit={adminAudit} onReportStatus={updateModerationReport} />}
         {view === "profile" && session && (
           <ProfilePage
             session={session}
@@ -992,11 +1101,12 @@ function App() {
           onShuffle={() => setShuffle((enabled) => !enabled)}
           onRepeat={() =>
             setRepeatMode((mode) =>
-              mode === "off" ? "song" : mode === "song" ? "album" : "off",
+              mode === "off" ? "album" : mode === "album" ? "song" : "off",
             )
           }
           onPlayQueuedSong={(song) => void playSong(song, queue)}
           onRemoveQueuedSong={removeFromQueue}
+          onMoveQueuedSong={moveQueuedSong}
         />
       )}
       {message && <div className="toast">{message}</div>}

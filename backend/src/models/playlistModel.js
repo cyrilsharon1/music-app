@@ -9,6 +9,12 @@ const playlistSchema = new mongoose.Schema({
     name: { type: String, required: true, trim: true, maxlength: 80 },
     // Store an optional playlist description.
     description: { type: String, trim: true, default: '', maxlength: 500 },
+    // Store the editorial name credited with a featured playlist.
+    curatorName: { type: String, trim: true, default: '', maxlength: 80 },
+    // Store optional cover artwork for public featured playlists.
+    coverUrl: { type: String, trim: true, default: '' },
+    // Mark editorial playlists that are available to every listener.
+    isFeatured: { type: Boolean, default: false, index: true },
     // Keep song references in the order selected by the playlist owner.
     songs: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Music' }]
 // Track when the playlist was created and last changed.

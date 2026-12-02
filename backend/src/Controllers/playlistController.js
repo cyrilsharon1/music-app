@@ -6,6 +6,40 @@ import Music from '../models/musicModel.js';
 // Populate tracks and artist names for playlist responses.
 const playlistQuery = (query) => query.populate({ path: 'songs', populate: { path: 'artist', select: 'name' } });
 
+// Return platform-featured playlists for the public discovery page.
+export const getFeaturedPlaylists = async (req, res, next) => {
+    // Catch database lookup errors.
+    try {
+        // Find the featured Top 50 playlist so its saved rank order can be refreshed.
+        const top50 = await Playlist.findOne({ isFeatured: true, name: 'Top 50' });
+        // Recalculate the chart from current active-song stream counts when it exists.
+        if (top50) {
+            // Select the fifty highest-streamed active songs with stable tie breakers.
+            const rankedSongs = await Music.find({ status: 'active' }).sort({ streams: -1, createdAt: -1, _id: 1 }).limit(50).select('_id');
+            // Save the ranking order so the tracklist and playlist data stay aligned.
+            await Playlist.updateOne({ _id: top50._id }, { $set: { songs: rankedSongs.map((song) => song._id) } });
+        }
+        // Load all featured playlists and their populated track lists.
+        const playlists = await playlistQuery(Playlist.find({ isFeatured: true }));
+        // Keep the platform's discovery order stable across requests.
+        const featuredOrder = ['Top 50', 'For You', 'Afrobeat Mix'];
+        // Place the flagship chart first, followed by general and genre playlists.
+        playlists.sort((first, second) => {
+            // Find each playlist's preferred order or place custom playlists after the built-ins.
+            const firstOrder = featuredOrder.indexOf(first.name);
+            const secondOrder = featuredOrder.indexOf(second.name);
+            // Compare their configured positions, using the end as the custom-list fallback.
+            return (firstOrder < 0 ? featuredOrder.length : firstOrder) - (secondOrder < 0 ? featuredOrder.length : secondOrder);
+        });
+        // Return featured playlists and their populated tracks.
+        return res.status(200).json({ playlists });
+    // Forward database errors to the shared handler.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
 // Return all playlists owned by the authenticated listener.
 export const getMyPlaylists = async (req, res, next) => {
     // Catch database lookup errors.

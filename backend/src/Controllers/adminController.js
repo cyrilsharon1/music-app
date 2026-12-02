@@ -12,11 +12,60 @@ import Album from '../models/albumModel.js';
 import Playlist from '../models/playlistModel.js';
 // Import Cloudinary cleanup for managed musician and catalog media.
 import { deleteCloudinaryAsset } from '../config/cloudinary.js';
+// Import moderation reports and administrator audit records.
+import ModerationReport from '../models/moderationReportModel.js';
+import AdminAudit from '../models/adminAuditModel.js';
 
 // Resolve the project's upload directory for file cleanup.
 const uploadDirectory = path.resolve('uploads');
 // Delete a local upload safely using only the saved filename.
 const removeStoredFile = (url) => { if (!url || !String(url).startsWith('/uploads/')) return; const filePath = path.join(uploadDirectory, path.basename(url)); if (fs.existsSync(filePath)) fs.unlinkSync(filePath); };
+
+// Record one administrator change so role and status updates can be reviewed later.
+const recordAdminChange = (req, action, targetType, targetId, targetLabel, fromValue, toValue) => AdminAudit.create({ actor: req.user.id, action, targetType, targetId: String(targetId), targetLabel, fromValue: String(fromValue ?? ''), toValue: String(toValue ?? '') });
+
+// Return recent moderation reports and administrative changes for the oversight page.
+export const getAdminActivity = async (req, res, next) => {
+    // Catch database query and population errors.
+    try {
+        // Load the two independent review lists together, newest first and bounded in size.
+        const [reports, audit] = await Promise.all([
+            ModerationReport.find().sort({ createdAt: -1 }).limit(200).populate('reportedBy', 'name email').lean(),
+            AdminAudit.find().sort({ createdAt: -1 }).limit(200).populate('actor', 'name email').lean()
+        ]);
+        // Return both queues for the admin-only activity view.
+        return res.status(200).json({ reports, audit });
+    // Forward failures to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Update a report's moderation state without deleting its report history.
+export const updateReportStatus = async (req, res, next) => {
+    // Catch invalid status and database errors.
+    try {
+        // Permit only states represented in the moderation workflow.
+        if (!['open', 'reviewed', 'resolved', 'dismissed'].includes(req.body.status)) return res.status(400).json({ message: 'Choose a valid moderation status.' });
+        // Load the report first so we can log its previous state.
+        const report = await ModerationReport.findById(req.params.id);
+        // Return not found when the report no longer exists.
+        if (!report) return res.status(404).json({ message: 'Report not found.' });
+        // Save the new review state.
+        const previousStatus = report.status;
+        report.status = req.body.status;
+        await report.save();
+        // Record the administrator action in the audit trail.
+        if (previousStatus !== report.status) await recordAdminChange(req, 'report.status_changed', 'report', report.id, report.targetLabel, previousStatus, report.status);
+        // Return the updated report for immediate UI feedback.
+        return res.status(200).json({ report });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
 
 // Return total account, song, and stream counts for the admin dashboard.
 export const getStats = async (req, res, next) => {
@@ -85,9 +134,12 @@ export const editAlbumStatus = async (req, res, next) => {
         // Permit only active or suspended album states.
         if (!['active', 'suspended'].includes(req.body.status)) return res.status(400).json({ message: 'Status must be active or suspended.' });
         // Save the requested album visibility status.
+        const previous = await Album.findById(req.params.id).select('title status');
         const album = await Album.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true, runValidators: true }).populate('artist', 'name');
         // Report when the album identifier does not exist.
         if (!album) return res.status(404).json({ message: 'Album not found.' });
+        // Keep a durable audit entry when an album's status actually changes.
+        if (previous?.status !== album.status) await recordAdminChange(req, 'album.status_changed', 'album', album.id, album.title, previous?.status, album.status);
         // Return the updated album status for the admin interface.
         return res.status(200).json({ message: 'Album status updated.', album });
     // Forward errors to centralized handling.
@@ -103,6 +155,9 @@ export const editUser = async (req, res, next) => {
     try {
         // Prepare an allowlisted update object.
         const updates = {};
+        // Load the existing values so the audit event records the exact transition.
+        const previous = await User.findById(req.params.id).select('name role status');
+        if (!previous) return res.status(404).json({ message: 'Account not found.' });
         // Validate role changes before including them in the update.
         if (req.body.role !== undefined) {
             // Permit only the three supported account roles.
@@ -121,6 +176,9 @@ export const editUser = async (req, res, next) => {
         const user = await User.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true }).select('name email role status');
         // Return not found when the account identifier does not exist.
         if (!user) return res.status(404).json({ message: 'Account not found.' });
+        // Record each changed role or account status as its own audit event.
+        if (previous.role !== user.role) await recordAdminChange(req, 'user.role_changed', 'account', user.id, user.name, previous.role, user.role);
+        if (previous.status !== user.status) await recordAdminChange(req, 'user.status_changed', 'account', user.id, user.name, previous.status, user.status);
         // Return the updated account summary.
         return res.status(200).json({ message: 'Account updated.', user });
     // Forward errors to centralized handling.
@@ -184,9 +242,12 @@ export const editSongStatus = async (req, res, next) => {
         // Require an explicit supported song status.
         if (!['active', 'suspended'].includes(req.body.status)) return res.status(400).json({ message: 'Status must be active or suspended.' });
         // Save the validated status and return the changed song.
+        const previous = await Music.findById(req.params.id).select('title status');
         const song = await Music.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true, runValidators: true });
         // Report when the requested song does not exist.
         if (!song) return res.status(404).json({ message: 'Song not found.' });
+        // Keep a durable audit entry when a song's status actually changes.
+        if (previous?.status !== song.status) await recordAdminChange(req, 'song.status_changed', 'song', song.id, song.title, previous?.status, song.status);
         // Return the updated song status.
         return res.status(200).json({ message: 'Song status updated.', song });
     // Forward errors to centralized handling.

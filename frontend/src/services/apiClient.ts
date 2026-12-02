@@ -1,5 +1,5 @@
 import type { Account, Role } from '../features/auth/authTypes';
-import type { Album, ApiSongsResponse, Artist, Playlist, Song } from '../features/music/musicTypes';
+import type { Album, AdminAuditEvent, ApiSongsResponse, Artist, ListeningEvent, ModerationReport, Playlist, Song } from '../features/music/musicTypes';
 
 const API_ROOT = (import.meta.env.VITE_API_URL || 'http://localhost:7070/api').replace(/\/$/, '');
 const API_ORIGIN = API_ROOT.replace(/\/api$/, '');
@@ -38,7 +38,9 @@ export const api = {
   toggleFollow: (token: string, artistId: string) => request<{ following: boolean }>(`/user/following/${artistId}`, { method: 'POST', token }),
   myArtistProfile: (token: string) => request<{ profile: { name: string; artistBio?: string; artistImageUrl?: string; artistBannerUrl?: string } }>('/user/artist-profile', { token }),
   updateArtistProfile: (token: string, data: FormData) => request<{ profile: { name: string; artistBio?: string; artistImageUrl?: string; artistBannerUrl?: string } }>('/user/artist-profile', { method: 'PUT', token, body: data }),
-  streams: (token: string) => request<ApiSongsResponse>('/user/songs/streams', { token }),
+  streams: (token: string) => request<ApiSongsResponse & { scope?: 'catalog' | 'platform' }>('/user/songs/streams', { token }),
+  listeningHistory: (token: string) => request<{ history: ListeningEvent[] }>('/user/listening-history', { token }),
+  reportItem: (token: string, details: { targetType: 'song' | 'album' | 'artist' | 'account'; targetId: string; reason: string; details?: string }) => request<{ message: string }>('/user/reports', { method: 'POST', token, body: JSON.stringify(details) }),
   stream: (token: string, id: string) =>
     request<{ audioUrl: string; streams: number }>(`/user/songs/${id}/stream`, { method: 'POST', token }),
   mySongs: (token: string) => request<ApiSongsResponse>('/musician/songs/my-songs', { token }),
@@ -55,6 +57,7 @@ export const api = {
   addSongToAlbum: (token: string, albumId: string, songId: string) => request<{ album: Album }>(`/musician/albums/${albumId}/songs`, { method: 'POST', token, body: JSON.stringify({ songId }) }),
   removeSongFromAlbum: (token: string, albumId: string, songId: string) => request<{ album: Album }>(`/musician/albums/${albumId}/songs/${songId}`, { method: 'DELETE', token }),
   playlists: (token: string) => request<{ playlists: Playlist[] }>('/user/playlists', { token }),
+  featuredPlaylists: () => request<{ playlists: Playlist[] }>('/user/featured-playlists'),
   createPlaylist: (token: string, details: { name: string; description: string }) => request<{ playlist: Playlist }>('/user/playlists', { method: 'POST', token, body: JSON.stringify(details) }),
   updatePlaylist: (token: string, id: string, details: { name: string; description: string }) => request<{ playlist: Playlist }>(`/user/playlists/${id}`, { method: 'PATCH', token, body: JSON.stringify(details) }),
   deletePlaylist: (token: string, id: string) => request<{ message: string }>(`/user/playlists/${id}`, { method: 'DELETE', token }),
@@ -64,6 +67,8 @@ export const api = {
   adminUsers: (token: string) => request<{ users: Account[] }>('/admin/users', { token }),
   adminSongs: (token: string) => request<ApiSongsResponse>('/admin/songs', { token }),
   adminAlbums: (token: string) => request<{ albums: Album[]; count: number }>('/admin/albums', { token }),
+  adminActivity: (token: string) => request<{ reports: ModerationReport[]; audit: AdminAuditEvent[] }>('/admin/activity', { token }),
+  updateReportStatus: (token: string, id: string, status: ModerationReport['status']) => request<{ report: ModerationReport }>(`/admin/reports/${id}`, { method: 'PATCH', token, body: JSON.stringify({ status }) }),
   updateAlbumStatus: (token: string, id: string, status: 'active' | 'suspended') => request<{ album: Album }>(`/admin/albums/${id}`, { method: 'PATCH', token, body: JSON.stringify({ status }) }),
   updateUser: (token: string, id: string, details: { role?: Role; status?: 'active' | 'suspended' }) =>
     request<{ user: Account }>(`/admin/users/${id}`, { method: 'PATCH', token, body: JSON.stringify(details) }),

@@ -1,5 +1,12 @@
 // Import the song model for public catalogs and stream reporting.
 import Music from '../models/musicModel.js';
+// Import listening history to keep personal plays separate from platform streams.
+import ListeningHistory from '../models/listeningHistoryModel.js';
+// Import report and target models used by the moderation submission endpoint.
+import ModerationReport from '../models/moderationReportModel.js';
+import Album from '../models/albumModel.js';
+import User from '../models/userModel.js';
+import mongoose from 'mongoose';
 
 // Return active songs liked by the authenticated listener.
 export const getLikedSongs = async (req, res, next) => {
@@ -108,6 +115,11 @@ export const streamSong = async (req, res, next) => {
         const song = await Music.findOneAndUpdate({ _id: req.params.id, status: 'active' }, { $inc: { streams: 1 } }, { new: true });
         // Report when the requested song does not exist or is suspended.
         if (!song) return res.status(404).json({ message: 'Song not found.' });
+        // Save this listener's event independently of the song's global stream counter.
+        await ListeningHistory.create({ user: req.user.id, song: song._id });
+        // Keep a bounded per-user event log to prevent the personal history collection growing without limit.
+        const expiredEvents = await ListeningHistory.find({ user: req.user.id }).sort({ playedAt: -1 }).skip(500).select('_id').lean();
+        if (expiredEvents.length) await ListeningHistory.deleteMany({ _id: { $in: expiredEvents.map((event) => event._id) } });
         // Return playback location and the updated stream total.
         return res.status(200).json({ message: 'Stream recorded.', audioUrl: song.audioUrl, streams: song.streams });
     // Forward errors to centralized handling.
@@ -117,16 +129,61 @@ export const streamSong = async (req, res, next) => {
     }
 };
 
+// Return the authenticated listener's newest plays without mixing in global stream totals.
+export const getListeningHistory = async (req, res, next) => {
+    // Catch database query and population errors.
+    try {
+        // Load a bounded recent history and include the current track and artist details.
+        const events = await ListeningHistory.find({ user: req.user.id }).sort({ playedAt: -1 }).limit(100).populate({ path: 'song', populate: { path: 'artist', select: 'name artistImageUrl' } }).lean();
+        // Omit entries whose song was deleted and return the remaining personal plays.
+        return res.status(200).json({ history: events.filter((event) => event.song) });
+    // Forward errors to the shared handler.
+    } catch (error) {
+        // Continue centralized Express error handling.
+        return next(error);
+    }
+};
+
+// Let listeners and musicians report a song, album, artist, or account for review.
+export const submitModerationReport = async (req, res, next) => {
+    // Catch invalid input and database lookup errors.
+    try {
+        // Accept only supported report target types and require a valid database identifier.
+        const { targetType, targetId, reason, details = '' } = req.body;
+        if (!['song', 'album', 'artist', 'account'].includes(targetType) || !mongoose.Types.ObjectId.isValid(targetId)) return res.status(400).json({ message: 'Choose a valid item to report.' });
+        // Reject missing or oversized report reasons.
+        if (typeof reason !== 'string' || !reason.trim() || reason.length > 100 || typeof details !== 'string' || details.length > 1000) return res.status(400).json({ message: 'Provide a reason and keep report details under 1,000 characters.' });
+        // Find the target and preserve a human-readable label with the report.
+        let target;
+        if (targetType === 'song') target = await Music.findOne({ _id: targetId, status: 'active' }).select('title');
+        if (targetType === 'album') target = await Album.findOne({ _id: targetId, status: 'active' }).select('title');
+        if (targetType === 'artist') target = await User.findOne({ _id: targetId, role: 'musician', status: 'active' }).select('name');
+        if (targetType === 'account') target = await User.findOne({ _id: targetId, status: 'active' }).select('name');
+        // Do not accept reports for missing, deleted, or suspended content.
+        if (!target) return res.status(404).json({ message: 'The item you selected is unavailable.' });
+        // Save the report for administrators without exposing it to other users.
+        const report = await ModerationReport.create({ targetType, targetId: String(target._id), targetLabel: target.title || target.name, reportedBy: req.user.id, reason: reason.trim(), details: details.trim() });
+        // Confirm that the report has entered the moderation queue.
+        return res.status(201).json({ message: 'Report submitted for review.', report: { id: report.id, status: report.status } });
+    // Forward errors to the shared handler.
+    } catch (error) {
+        // Continue centralized Express error handling.
+        return next(error);
+    }
+};
+
 // Return stream totals across active songs to signed-in listeners.
 export const getStreamTotals = async (req, res, next) => {
     // Catch query and aggregation errors.
     try {
-        // Load active song totals and populate musician names.
-        const songs = await Music.find({ status: 'active' }).select('title artist streams').populate('artist', 'name').sort({ streams: -1 });
+        // Musicians see streams for their own active catalog; listeners see platform-wide totals.
+        const filter = req.user.role === 'musician' ? { status: 'active', artist: req.user.id } : { status: 'active' };
+        // Load the appropriate stream list and populate musician names.
+        const songs = await Music.find(filter).select('title artist streams').populate('artist', 'name').sort({ streams: -1 });
         // Sum every song's stream count for the overall total.
         const totalStreams = songs.reduce((total, song) => total + song.streams, 0);
         // Return song-level and overall stream totals.
-        return res.status(200).json({ songs, totalStreams });
+        return res.status(200).json({ songs, totalStreams, scope: req.user.role === 'musician' ? 'catalog' : 'platform' });
     // Forward errors to centralized handling.
     } catch (error) {
         // Continue Express error handling.
