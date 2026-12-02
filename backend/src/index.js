@@ -12,6 +12,8 @@ import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 // Import musician catalog routes.
 import musicRoutes from './routes/musicRoutes.js';
+// Import musician album management routes.
+import albumRoutes from './routes/albumRoutes.js';
 // Import administrator management routes.
 import adminRoutes from './routes/adminRoutes.js';
 // Import centralized Express error handling.
@@ -37,6 +39,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/user', userRoutes);
 // Mount musician catalog endpoints.
 app.use('/api/musician/songs', musicRoutes);
+// Mount musician album management endpoints.
+app.use('/api/musician/albums', albumRoutes);
 // Mount administrator management endpoints.
 app.use('/api/admin', adminRoutes);
 // Return a short response from the API root.

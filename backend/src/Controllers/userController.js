@@ -1,6 +1,44 @@
 // Import the song model for public catalogs and stream reporting.
 import Music from '../models/musicModel.js';
 
+// Return active songs liked by the authenticated listener.
+export const getLikedSongs = async (req, res, next) => {
+    // Catch database lookup and population errors.
+    try {
+        // Reload the account and populate liked tracks and their artist names.
+        const user = await req.user.constructor.findById(req.user.id).populate({ path: 'likedSongs', match: { status: 'active' }, populate: { path: 'artist', select: 'name' } });
+        // Return the account's liked catalog.
+        return res.status(200).json({ songs: user.likedSongs });
+    // Forward database errors to the shared Express handler.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Add a song to or remove it from the authenticated account's liked tracks.
+export const toggleLikedSong = async (req, res, next) => {
+    // Catch invalid identifiers and database update errors.
+    try {
+        // Confirm the selected song is currently available.
+        const song = await Music.findOne({ _id: req.params.songId, status: 'active' });
+        // Reject deleted or suspended tracks.
+        if (!song) return res.status(404).json({ message: 'Song not found.' });
+        // Determine whether this song is already in the account's liked list.
+        const alreadyLiked = req.user.likedSongs.some((songId) => songId.equals(song._id));
+        // Remove an existing like or add a new one atomically.
+        const update = alreadyLiked ? { $pull: { likedSongs: song._id } } : { $addToSet: { likedSongs: song._id } };
+        // Save the updated list and return its current song IDs.
+        const user = await req.user.constructor.findByIdAndUpdate(req.user.id, update, { new: true }).select('likedSongs');
+        // Return the like state for immediate client feedback.
+        return res.status(200).json({ liked: !alreadyLiked, songIds: user.likedSongs.map(String) });
+    // Forward database errors to the shared Express handler.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
 // Return the authenticated account's safe profile information.
 export const getProfile = (req, res) => {
     // Exclude the password field from the profile response.

@@ -6,9 +6,17 @@ import path from 'path';
 import User from '../models/userModel.js';
 // Import music model for song management and service totals.
 import Music from '../models/musicModel.js';
+// Import album model to remove musician-owned releases with their account.
+import Album from '../models/albumModel.js';
+// Import playlist model to clean up playlists owned by a deleted account.
+import Playlist from '../models/playlistModel.js';
+// Import Cloudinary cleanup for managed musician and catalog media.
+import { deleteCloudinaryAsset } from '../config/cloudinary.js';
 
 // Resolve the project's upload directory for file cleanup.
 const uploadDirectory = path.resolve('uploads');
+// Delete a local upload safely using only the saved filename.
+const removeStoredFile = (url) => { if (!url || !String(url).startsWith('/uploads/')) return; const filePath = path.join(uploadDirectory, path.basename(url)); if (fs.existsSync(filePath)) fs.unlinkSync(filePath); };
 
 // Return total account, song, and stream counts for the admin dashboard.
 export const getStats = async (req, res, next) => {
@@ -48,6 +56,40 @@ export const getAllSongs = async (req, res, next) => {
         const songs = await Music.find().populate('artist', 'name email').sort({ createdAt: -1 });
         // Return the complete catalog and its number of songs.
         return res.status(200).json({ count: songs.length, songs });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Return every album and its artist for administrative review.
+export const getAllAlbums = async (req, res, next) => {
+    // Catch database query and population errors.
+    try {
+        // Load all album statuses and include artist and track summaries.
+        const albums = await Album.find().populate('artist', 'name email').populate({ path: 'songs', select: 'title status streams' }).sort({ createdAt: -1 });
+        // Return the complete album review list and its total.
+        return res.status(200).json({ count: albums.length, albums });
+    // Forward errors to centralized handling.
+    } catch (error) {
+        // Continue Express error handling.
+        return next(error);
+    }
+};
+
+// Suspend or restore an album without deleting its song catalog.
+export const editAlbumStatus = async (req, res, next) => {
+    // Catch validation and database errors.
+    try {
+        // Permit only active or suspended album states.
+        if (!['active', 'suspended'].includes(req.body.status)) return res.status(400).json({ message: 'Status must be active or suspended.' });
+        // Save the requested album visibility status.
+        const album = await Album.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true, runValidators: true }).populate('artist', 'name');
+        // Report when the album identifier does not exist.
+        if (!album) return res.status(404).json({ message: 'Album not found.' });
+        // Return the updated album status for the admin interface.
+        return res.status(200).json({ message: 'Album status updated.', album });
     // Forward errors to centralized handling.
     } catch (error) {
         // Continue Express error handling.
@@ -102,13 +144,30 @@ export const deleteUser = async (req, res, next) => {
         const songs = await Music.find({ artist: user.id });
         // Remove each uploaded audio file if it still exists.
         for (const song of songs) {
-            // Build a path from only the stored filename.
-            const filePath = path.join(uploadDirectory, path.basename(song.audioUrl));
-            // Delete the local audio file when present.
-            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+            // Delete each audio track file.
+            // Delete Cloudinary audio when the song has a provider ID.
+            if (song.audioPublicId) await deleteCloudinaryAsset(song.audioPublicId, 'video');
+            // Otherwise delete the legacy file stored on the backend.
+            else removeStoredFile(song.audioUrl);
+            // Delete each track cover image.
+            removeStoredFile(song.coverUrl);
         }
+        // Find albums belonging to the deleted musician.
+        const albums = await Album.find({ artist: user.id });
+        // Delete every uploaded album cover image.
+        for (const album of albums) { if (album.coverPublicId) await deleteCloudinaryAsset(album.coverPublicId, 'image'); else removeStoredFile(album.coverUrl); }
+        // Delete the musician's Cloudinary profile image when present.
+        if (user.artistImagePublicId) await deleteCloudinaryAsset(user.artistImagePublicId, 'image');
+        // Delete the musician's Cloudinary banner image when present.
+        if (user.artistBannerPublicId) await deleteCloudinaryAsset(user.artistBannerPublicId, 'image');
+        // Remove the musician's album documents.
+        await Album.deleteMany({ artist: user.id });
         // Remove the account's catalog records from MongoDB.
         await Music.deleteMany({ artist: user.id });
+        // Remove playlists owned by the deleted account.
+        await Playlist.deleteMany({ owner: user.id });
+        // Remove the deleted musician's tracks from other listeners' playlists.
+        await Playlist.updateMany({}, { $pull: { songs: { $in: songs.map((song) => song._id) } } });
         // Confirm the account and its catalog have been deleted.
         return res.status(200).json({ message: 'Account and catalog deleted.' });
     // Forward errors to centralized handling.
@@ -145,10 +204,17 @@ export const deleteSong = async (req, res, next) => {
         const song = await Music.findByIdAndDelete(req.params.id);
         // Report when the song does not exist.
         if (!song) return res.status(404).json({ message: 'Song not found.' });
-        // Build the uploaded file path using only its stored filename.
-        const filePath = path.join(uploadDirectory, path.basename(song.audioUrl));
-        // Delete the local audio file when it is present.
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        // Delete the song audio file.
+        // Delete Cloudinary audio when the song has a provider ID.
+        if (song.audioPublicId) await deleteCloudinaryAsset(song.audioPublicId, 'video');
+        // Otherwise delete the legacy file stored on the backend.
+        else removeStoredFile(song.audioUrl);
+        // Delete the song cover image.
+        removeStoredFile(song.coverUrl);
+        // Remove this song from listener playlists.
+        await Playlist.updateMany({ songs: song._id }, { $pull: { songs: song._id } });
+        // Remove this song from musician albums.
+        await Album.updateMany({ songs: song._id }, { $pull: { songs: song._id } });
         // Confirm the song and its file are removed.
         return res.status(200).json({ message: 'Song deleted.' });
     // Forward errors to centralized handling.

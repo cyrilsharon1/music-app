@@ -14,7 +14,21 @@ const userSchema = new mongoose.Schema({
     // Distinguish standard users, musicians, and administrators.
     role: { type: String, enum: ['user', 'musician', 'admin'], default: 'user' },
     // Prevent suspended accounts from accessing protected routes.
-    status: { type: String, enum: ['active', 'suspended'], default: 'active' }
+    status: { type: String, enum: ['active', 'suspended'], default: 'active' },
+    // Store songs this account has liked for its personal music library.
+    likedSongs: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Music' }],
+    // Store musicians followed by this listener.
+    followedArtists: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    // Store the musician's public biography.
+    artistBio: { type: String, trim: true, default: '', maxlength: 1000 },
+    // Store the musician's public profile image URL.
+    artistImageUrl: { type: String, default: '' },
+    // Store the Cloudinary public ID for profile image cleanup.
+    artistImagePublicId: { type: String, default: '' },
+    // Store the musician's public profile banner URL.
+    artistBannerUrl: { type: String, default: '' },
+    // Store the Cloudinary public ID for banner cleanup.
+    artistBannerPublicId: { type: String, default: '' }
 // Add automatic createdAt and updatedAt fields.
 }, { timestamps: true });
 

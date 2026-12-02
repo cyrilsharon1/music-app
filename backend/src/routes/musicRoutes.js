@@ -3,7 +3,7 @@ import express from 'express';
 // Import authentication and musician role checks.
 import { authenticateToken, authorizeRoles } from '../middleware/authMiddleware.js';
 // Import catalog handlers and audio upload middleware.
-import { createSong, getMySongs, updateSong, deleteSong, uploadAudio } from '../Controllers/musicController.js';
+import { createSong, getMySongs, updateSong, deleteSong, uploadSongMedia } from '../Controllers/musicController.js';
 
 // Create a router for musician song management.
 const router = express.Router();
@@ -11,9 +11,9 @@ const router = express.Router();
 router.use(authenticateToken, authorizeRoles('musician'));
 // List the musician's catalog and stream totals.
 router.get('/my-songs', getMySongs);
-// Upload a track with multipart audio and song metadata.
-router.post('/', uploadAudio.single('audio'), createSong);
-// Update metadata for a song in the musician's catalog.
+// Upload a track with multipart audio and metadata including a cover URL.
+router.post('/', uploadSongMedia.single('audio'), createSong);
+// Update song metadata and its public cover URL.
 router.put('/:id', updateSong);
 // Delete a song and its uploaded file from the catalog.
 router.delete('/:id', deleteSong);
