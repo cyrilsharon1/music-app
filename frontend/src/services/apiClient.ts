@@ -15,6 +15,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   const response = await fetch(`${API_ROOT}${path}`, { ...options, headers });
   const payload = await response.json().catch(() => ({}));
+  if (response.status === 401 && options.token) {
+    window.dispatchEvent(new CustomEvent('santan:session-expired', { detail: { message: payload.message || '' } }));
+  }
   if (!response.ok) throw new Error(payload.message || `Request failed (${response.status})`);
   return payload as T;
 }

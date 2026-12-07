@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AuthModal, type AuthForm } from "./components/forms/AuthModal";
+import { EditSongModal, type SongEditDetails } from "./components/forms/EditSongModal";
 import { AdminSongsPage } from "./pages/AdminSongsPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { DiscoverPage } from "./pages/DiscoverPage";
@@ -40,6 +41,19 @@ const readSession = (): Session | null => {
 };
 
 const idOf = (account: Account) => account.id || account._id || "";
+
+// Read the JWT expiration claim so an idle tab signs out at the token's expiry time.
+const jwtExpiryMs = (token: string): number | null => {
+  try {
+    const encodedPayload = token.split(".")[1];
+    if (!encodedPayload) return null;
+    const base64 = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(window.atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))) as { exp?: number };
+    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+};
 
 // Load the signed-in account's saved queue before the player renders.
 const readSavedQueue = (current: Session | null): Song[] => {
@@ -85,11 +99,13 @@ function App() {
   const [view, setView] = useState<View>("discover");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [editingSong, setEditingSong] = useState<Song | null>(null);
+  const [savingSong, setSavingSong] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [search, setSearch] = useState("");
-  const [genre, setGenre] = useState("All music");
   const [activeSong, setActiveSong] = useState<Song | null>(null);
   const [message, setMessage] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const token = session?.token;
   const role = session?.user.role;
@@ -200,18 +216,43 @@ function App() {
     if (!token || !["user", "musician"].includes(role || "")) { setFollowedArtists([]); return; }
     void api.followedArtists(token).then((result) => setFollowedArtists(result.artists)).catch(() => setFollowedArtists([]));
   }, [token, role]);
+  useEffect(() => {
+    if (!session) return;
+    let signedOut = false;
+    const endSession = (reason = "") => {
+      if (signedOut) return;
+      signedOut = true;
+      const notice = /unavailable/i.test(reason)
+        ? "Your account is unavailable. Please contact the admin."
+        : "Your session has expired. Please log in again.";
+      localStorage.removeItem("santan-session");
+      setSession(null);
+      setActiveSong(null);
+      setQueue([]);
+      setView("discover");
+      setAuthMode("login");
+      setAuthNotice(notice);
+      setAuthOpen(true);
+      notify(notice);
+    };
+    const onUnauthorized = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      endSession(detail?.message || "");
+    };
+    window.addEventListener("santan:session-expired", onUnauthorized);
+    const expiresAt = jwtExpiryMs(session.token);
+    const delay = expiresAt === null ? null : expiresAt - Date.now();
+    let expiryTimer: number | undefined;
+    if (delay !== null) {
+      if (delay <= 0) endSession("expired");
+      else expiryTimer = window.setTimeout(() => endSession("expired"), delay);
+    }
+    return () => {
+      window.removeEventListener("santan:session-expired", onUnauthorized);
+      if (expiryTimer !== undefined) window.clearTimeout(expiryTimer);
+    };
+  }, [session?.token]);
 
-  const genres = useMemo(
-    () => [
-      "All music",
-      ...new Set(
-        songs
-          .map((song) => song.genre)
-          .filter((value): value is string => Boolean(value)),
-      ),
-    ],
-    [songs],
-  );
   const visibleSongs = useMemo(
     () =>
       songs.filter((song) => {
@@ -219,12 +260,9 @@ function App() {
           `${song.title} ${typeof song.artist === "string" ? "" : song.artist?.name || ""} ${song.genre || ""}`
             .toLowerCase()
             .includes(search.toLowerCase());
-        const matchesGenre =
-          genre === "All music" ||
-          song.genre?.toLowerCase() === genre.toLowerCase();
-        return matchesText && matchesGenre;
+        return matchesText;
       }),
-    [songs, search, genre],
+    [songs, search],
   );
 
   const playSong = async (song: Song, collection?: Song[]) => {
@@ -515,6 +553,7 @@ function App() {
         };
         localStorage.setItem("santan-session", JSON.stringify(nextSession));
         setSession(nextSession);
+        setAuthNotice("");
         setQueue(readSavedQueue(nextSession));
         setAuthOpen(false);
         setView("discover");
@@ -527,56 +566,25 @@ function App() {
     }
   };
 
-  const editMySong = async (song: Song) => {
-    if (!token) return;
-    const title = window.prompt("Song title", song.title);
-    if (title === null) return;
-    const album =
-      window.prompt("Album", song.album || "") ?? (song.album || "");
-    const songGenre =
-      window.prompt("Genre", song.genre || "") ?? (song.genre || "");
-    const coverUrl = window.prompt("Track cover image URL (leave blank to remove)", song.coverUrl || "");
-    const license = window.prompt("License (All rights reserved, CC0 1.0, CC BY 4.0, CC BY-SA 4.0, CC BY-NC 4.0, Custom)", song.license || "All rights reserved") || song.license || "All rights reserved";
-    const licenseUrl = window.prompt("License terms URL", song.licenseUrl || "") ?? song.licenseUrl ?? "";
-    const sourceUrl = window.prompt("Original source URL", song.sourceUrl || "") ?? song.sourceUrl ?? "";
-    const attribution = window.prompt("Required attribution", song.attribution || "") ?? song.attribution ?? "";
+  const editMySong = async (details: SongEditDetails) => {
+    if (!token || !editingSong) return;
+    setSavingSong(true);
     try {
-      const result = await api.editSong(token, song._id, {
-        title,
-        album,
-        genre: songGenre,
-        coverUrl: coverUrl || "",
-        license,
-        licenseUrl,
-        sourceUrl,
-        attribution,
-      });
+      const result = await api.editSong(token, editingSong._id, details);
       setSongs((list) =>
-        list.map((item) => (item._id === song._id ? result.song : item)),
+        list.map((item) => (item._id === editingSong._id ? result.song : item)),
       );
+      setEditingSong(null);
       notify("Song details updated.");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not edit song.");
+    } finally {
+      setSavingSong(false);
     }
   };
 
   const updateSongCover = async (song: Song) => {
-    if (!token) return;
-    const coverUrl = window.prompt("Track cover image URL (leave blank to remove)", song.coverUrl || "");
-    if (coverUrl === null) return;
-    try {
-      const result = await api.editSong(token, song._id, { title: song.title, album: song.album || "", genre: song.genre || "", coverUrl });
-      setSongs((list) =>
-        list.map((item) => (item._id === song._id ? result.song : item)),
-      );
-      notify("Track cover updated.");
-    } catch (error) {
-      notify(
-        error instanceof Error
-          ? error.message
-          : "Could not update track cover.",
-      );
-    }
+    setEditingSong(song);
   };
 
   const createAlbum = async (
@@ -960,9 +968,6 @@ function App() {
             songs={visibleSongs}
             albums={albums}
             featuredPlaylists={featuredPlaylists}
-            genres={genres}
-            genre={genre}
-            setGenre={setGenre}
             activeSongId={activeSong?._id}
             queue={queue}
             likedSongIds={likedSongs.map((song) => song._id)}
@@ -1023,7 +1028,7 @@ function App() {
               session ? loadRoleData(session, "studio") : Promise.resolve()
             }
             onPlay={playSong}
-            onEdit={editMySong}
+            onEdit={setEditingSong}
             onCoverChange={updateSongCover}
             onDelete={async (id) => {
               if (!token) return;
@@ -1109,13 +1114,15 @@ function App() {
           onMoveQueuedSong={moveQueuedSong}
         />
       )}
+      {editingSong && <EditSongModal song={editingSong} busy={savingSong} onClose={() => { if (!savingSong) setEditingSong(null); }} onSave={editMySong} />}
       {message && <div className="toast">{message}</div>}
       {authOpen && (
         <AuthModal
           mode={authMode}
+          notice={authNotice}
           busy={busy}
-          onClose={() => setAuthOpen(false)}
-          onMode={setAuthMode}
+          onClose={() => { setAuthOpen(false); setAuthNotice(""); }}
+          onMode={(mode) => { setAuthMode(mode); setAuthNotice(""); }}
           onSubmit={submitAuth}
         />
       )}
